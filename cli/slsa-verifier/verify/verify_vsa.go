@@ -72,10 +72,19 @@ func (c *VerifyVSACommand) Exec(ctx context.Context) error {
 		printFailed(err)
 		return err
 	}
-	vsaBytes, err := verifiers.VerifyVSA(ctx, attestation, vsaOpts, VerificationOpts)
+	vsaBytes, report, err := verifiers.VerifyVSAWithReport(ctx, attestation, vsaOpts, VerificationOpts)
 	if err != nil {
+		if report != nil {
+			fmt.Fprintf(os.Stderr, "%s\n", report.Table())
+			if !report.OK() {
+				fmt.Fprintf(os.Stderr, "%s\n", report.MismatchReport())
+			}
+		}
 		printFailed(err)
 		return err
+	}
+	if report != nil {
+		fmt.Fprintf(os.Stderr, "%s\n", report.Table())
 	}
 	if c.PrintAttestation {
 		fmt.Fprintf(os.Stdout, "%s\n", string(vsaBytes))

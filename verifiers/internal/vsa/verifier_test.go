@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -16,6 +20,8 @@ import (
 	intotoCommon "github.com/in-toto/in-toto-golang/in_toto/slsa_provenance/common"
 	"github.com/secure-systems-lab/go-securesystemslib/dsse"
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
+	sigstoreSignature "github.com/sigstore/sigstore/pkg/signature"
+	sigstoreDSSE "github.com/sigstore/sigstore/pkg/signature/dsse"
 
 	serrors "github.com/slsa-framework/slsa-verifier/v2/errors"
 	"github.com/slsa-framework/slsa-verifier/v2/options"
@@ -654,6 +660,135 @@ func Test_extractSLSALevels(t *testing.T) {
 				t.Errorf("unexpected error (-want +got): \n%s", diff)
 			}
 		})
+	}
+}
+
+func Test_crossValidateLevelEvidence(t *testing.T) {
+	t.Parallel()
+
+	digest := func(value string) map[string]string {
+		return map[string]string{"sha256": value}
+	}
+	tests := []struct {
+		name    string
+		levels  []string
+		inputs  []intotoCommon.ProvenanceMaterial
+		wantErr error
+	}{
+		{
+			name:   "success: build level 3 has complete minimum evidence",
+			levels: []string{"SLSA_BUILD_LEVEL_3"},
+			inputs: []intotoCommon.ProvenanceMaterial{
+				{URI: "https://example.com/provenance/v1", Digest: digest("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")},
+				{URI: "https://example.com/hosted-build", Digest: digest("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")},
+				{URI: "https://example.com/build-isolation", Digest: digest("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")},
+			},
+		},
+		{
+			name:   "failure: build level 3 has no isolation evidence",
+			levels: []string{"SLSA_BUILD_LEVEL_3"},
+			inputs: []intotoCommon.ProvenanceMaterial{
+				{URI: "https://example.com/provenance/v1", Digest: digest("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")},
+				{URI: "https://example.com/hosted-build", Digest: digest("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")},
+			},
+			wantErr: serrors.ErrorMissingLevelEvidence,
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			vsa := &vsa10.VSA{
+				Predicate: vsa10.Predicate{
+					VerifiedLevels:    tc.levels,
+					InputAttestations: tc.inputs,
+				},
+			}
+			report := crossValidateLevelEvidence(vsa)
+			if err := report.Error(); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Error() = %v, want errors.Is(..., %v)", err, tc.wantErr)
+			}
+			if report == nil || report.Table() == "" {
+				t.Fatal("expected a non-empty evidence report")
+			}
+		})
+	}
+}
+
+func Test_VerifyVSAWithReport_Success(t *testing.T) {
+	t.Parallel()
+
+	const (
+		verifierID  = "https://example.com/verifier"
+		resourceURI = "https://example.com/artifact"
+		subjectHash = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	)
+	payload := []byte(`{
+		"_type": "https://in-toto.io/Statement/v1",
+		"predicateType": "https://slsa.dev/verification_summary/v1",
+		"predicate": {
+			"verifier": {"id": "` + verifierID + `"},
+			"verificationResult": "PASSED",
+			"verifiedLevels": ["SLSA_BUILD_LEVEL_3"],
+			"resourceUri": "` + resourceURI + `",
+			"inputAttestations": [
+				{"uri": "https://example.com/provenance/v1", "digest": {"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+				{"uri": "https://example.com/hosted-build", "digest": {"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+			],
+			"evidence": [
+				{"uri": "https://example.com/build-isolation", "type": "build_isolation", "digest": {"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}
+			]
+		},
+		"subject": [{"name": "_", "digest": {"sha256": "` + subjectHash + `"}}]
+	}`)
+
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signerVerifier, err := sigstoreSignature.LoadSignerVerifier(privateKey, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := &sigstoreDSSE.SignerAdapter{
+		SignatureSigner: signerVerifier,
+		Pub:             &privateKey.PublicKey,
+	}
+	envelopeSigner, err := dsse.NewEnvelopeSigner(signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := envelopeSigner.SignPayload(context.Background(), intotoGolang.PayloadType, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attestation, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vsaOpts := &options.VSAOpts{
+		ExpectedDigests:        &[]string{"sha256:" + subjectHash},
+		ExpectedVerifierID:     pointerTo(verifierID),
+		ExpectedResourceURI:    pointerTo(resourceURI),
+		ExpectedVerifiedLevels: &[]string{"SLSA_BUILD_LEVEL_3"},
+	}
+	verificationOpts := &options.VerificationOpts{
+		PublicKey:         &privateKey.PublicKey,
+		PublicKeyID:       pointerTo(""),
+		PublicKeyHashAlgo: crypto.SHA256,
+	}
+	_, report, err := VerifyVSAWithReport(context.Background(), attestation, vsaOpts, verificationOpts)
+	if err != nil {
+		t.Fatalf("VerifyVSAWithReport() error = %v", err)
+	}
+	if report == nil || !report.OK() {
+		t.Fatalf("expected a passing evidence report, got %#v", report)
+	}
+	if report.SupportedLevels["BUILD"] != 3 {
+		t.Fatalf("SupportedLevels[BUILD] = %d, want 3", report.SupportedLevels["BUILD"])
 	}
 }
 

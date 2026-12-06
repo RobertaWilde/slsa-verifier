@@ -10,6 +10,7 @@ import (
 	_ "github.com/slsa-framework/slsa-verifier/v2/verifiers/internal/gcb"
 	"github.com/slsa-framework/slsa-verifier/v2/verifiers/internal/gha"
 	"github.com/slsa-framework/slsa-verifier/v2/verifiers/internal/vsa"
+	"github.com/slsa-framework/slsa-verifier/v2/verifiers/levelevidence"
 	"github.com/slsa-framework/slsa-verifier/v2/verifiers/utils"
 )
 
@@ -99,4 +100,15 @@ func VerifyVSA(ctx context.Context,
 	verificationOpts *options.VerificationOpts,
 ) ([]byte, error) {
 	return vsa.VerifyVSA(ctx, attestation, vsaOpts, verificationOpts)
+}
+
+// VerifyVSAWithReport verifies a VSA and returns a declared-level/evidence
+// cross-validation report. Unlike VerifyVSA, the report is returned when the
+// declared levels are not supported by the evidence.
+func VerifyVSAWithReport(ctx context.Context,
+	attestation []byte,
+	vsaOpts *options.VSAOpts,
+	verificationOpts *options.VerificationOpts,
+) ([]byte, *levelevidence.Report, error) {
+	return vsa.VerifyVSAWithReport(ctx, attestation, vsaOpts, verificationOpts)
 }

@@ -2,6 +2,7 @@ package vsa
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	serrors "github.com/slsa-framework/slsa-verifier/v2/errors"
 	"github.com/slsa-framework/slsa-verifier/v2/options"
 	vsa10 "github.com/slsa-framework/slsa-verifier/v2/verifiers/internal/vsa/v1.0"
+	"github.com/slsa-framework/slsa-verifier/v2/verifiers/levelevidence"
 	"github.com/slsa-framework/slsa-verifier/v2/verifiers/utils"
 )
 
@@ -23,10 +25,22 @@ func VerifyVSA(ctx context.Context,
 	vsaOpts *options.VSAOpts,
 	verificationOpts *options.VerificationOpts,
 ) ([]byte, error) {
+	vsaBytes, _, err := VerifyVSAWithReport(ctx, attestation, vsaOpts, verificationOpts)
+	return vsaBytes, err
+}
+
+// VerifyVSAWithReport verifies a VSA and returns the itemized
+// declared-level/evidence/satisfaction report. The report is returned even when
+// the level declarations cannot be supported by the referenced evidence.
+func VerifyVSAWithReport(ctx context.Context,
+	attestation []byte,
+	vsaOpts *options.VSAOpts,
+	verificationOpts *options.VerificationOpts,
+) ([]byte, *levelevidence.Report, error) {
 	// following steps in https://slsa.dev/spec/v1.1/verification_summary#how-to-verify
 	envelope, err := utils.EnvelopeFromBytes(attestation)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// 1. verify the envelope signature,
@@ -34,7 +48,7 @@ func VerifyVSA(ctx context.Context,
 	// 3. parse the VSA, verifying the predicateType.
 	vsa, err := extractSignedVSA(ctx, envelope, verificationOpts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// 2. match the subject digests,
@@ -43,15 +57,90 @@ func VerifyVSA(ctx context.Context,
 	// 6. confirm the slsaResult is PASSED,
 	// 7. match the verifiedLevels,
 	// no other fields are checked.
+	report := crossValidateLevelEvidence(vsa)
 	err = matchExpectedValues(vsa, vsaOpts)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, serrors.ErrorMismatchVerifiedLevels) {
+			return nil, report, err
+		}
+		return nil, nil, err
+	}
+
+	// 8. cross-check each declared level against its minimum evidence set.
+	if err := report.Error(); err != nil {
+		return nil, report, err
 	}
 	vsaBytes, err := envelope.DecodeB64Payload()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", serrors.ErrorInvalidDssePayload, err)
+		return nil, report, fmt.Errorf("%w: %w", serrors.ErrorInvalidDssePayload, err)
 	}
-	return vsaBytes, nil
+	return vsaBytes, report, nil
+}
+
+// crossValidateLevelEvidence validates the minimum evidence set for every
+// declared SLSA level.
+func crossValidateLevelEvidence(vsa *vsa10.VSA) *levelevidence.Report {
+	evidence := make([]levelevidence.Evidence, 0,
+		len(vsa.Predicate.InputAttestations)+len(vsa.Predicate.Evidence)+len(vsa.Predicate.EvidenceItems))
+	for _, material := range vsa.Predicate.InputAttestations {
+		if material.URI == "" && len(material.Digest) == 0 {
+			continue
+		}
+		evidence = mergeEvidence(evidence, levelevidence.Evidence{
+			URI:    material.URI,
+			Digest: material.Digest,
+		})
+	}
+	for _, item := range vsa.Predicate.Evidence {
+		evidence = mergeEvidence(evidence, item)
+	}
+	for _, item := range vsa.Predicate.EvidenceItems {
+		evidence = mergeEvidence(evidence, item)
+	}
+	return levelevidence.Validate(vsa.Predicate.VerifiedLevels, evidence)
+}
+
+// mergeEvidence combines an untyped input-attestation reference with the
+// optional typed evidence metadata for the same content. This avoids treating
+// two representations of one reference as independent evidence.
+func mergeEvidence(evidence []levelevidence.Evidence, item levelevidence.Evidence) []levelevidence.Evidence {
+	for index := range evidence {
+		existing := &evidence[index]
+		if (item.URI == "" || existing.URI == item.URI) && equalDigests(existing.Digest, item.Digest) {
+			if existing.ID == "" {
+				existing.ID = item.ID
+			}
+			if existing.Type == "" {
+				existing.Type = item.Type
+			}
+			if existing.Kind == "" {
+				existing.Kind = item.Kind
+			}
+			if existing.Level == "" {
+				existing.Level = item.Level
+			}
+			if len(existing.Levels) == 0 {
+				existing.Levels = item.Levels
+			}
+			if existing.Verified == nil {
+				existing.Verified = item.Verified
+			}
+			return evidence
+		}
+	}
+	return append(evidence, item)
+}
+
+func equalDigests(left, right map[string]string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for algorithm, value := range left {
+		if right[algorithm] != value {
+			return false
+		}
+	}
+	return true
 }
 
 // extractSignedVSA verifies the envelope signature and type and extracts the VSA from the envelope.

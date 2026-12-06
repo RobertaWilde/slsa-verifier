@@ -8,6 +8,7 @@ import (
 	intotoGolang "github.com/in-toto/in-toto-golang/in_toto"
 	intotoCommon "github.com/in-toto/in-toto-golang/in_toto/slsa_provenance/common"
 	serrors "github.com/slsa-framework/slsa-verifier/v2/errors"
+	"github.com/slsa-framework/slsa-verifier/v2/verifiers/levelevidence"
 )
 
 const PredicateType = "https://slsa.dev/verification_summary/v1"
@@ -33,6 +34,8 @@ type Predicate struct {
 	VerifiedLevels     []string                          `json:"verifiedLevels"`
 	DependecyLevels    map[string]int                    `json:"dependencyLevels"`
 	SlsaVersion        string                            `json:"slsaVersion"`
+	Evidence           []levelevidence.Evidence          `json:"evidence,omitempty"`
+	EvidenceItems      []levelevidence.Evidence          `json:"evidenceItems,omitempty"`
 }
 
 // Verifier is the VSA verifier.

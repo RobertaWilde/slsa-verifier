@@ -2090,7 +2090,7 @@ func Test_runVerifyVSA(t *testing.T) {
 		err             error
 	}{
 		{
-			name:            "success: gke",
+			name:            "fail: gke declares high level without evidence",
 			attestationPath: pointerTo("gce/v1/gke-gce-pre.bcid-vsa.jsonl"),
 			subjectDigests:  pointerTo([]string{"gce_image_id:8970095005306000053"}),
 			verifierID:      pointerTo("https://bcid.corp.google.com/verifier/bcid_package_enforcer/v0.1"),
@@ -2098,6 +2098,7 @@ func Test_runVerifyVSA(t *testing.T) {
 			verifiedLevels:  pointerTo([]string{"BCID_L1", "SLSA_BUILD_LEVEL_2"}),
 			publicKeyPath:   pointerTo("gce/v1/vsa_signing_public_key.pem"),
 			publicKeyID:     pointerTo("keystore://76574:prod:vsa_signing_public_key"),
+			err:             serrors.ErrorMissingLevelEvidence,
 		},
 		{
 			name:            "fail: gke, empty public key id",
