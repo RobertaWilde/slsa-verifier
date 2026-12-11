@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid82188",
+  "B": "/home/dev/feedback/uid82188",
+  "sha": "0b664a80a96911efb95584fe487a4d6b96e70044",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "slsa-framework",
+    "repo": "slsa-verifier",
+    "sha": "0b664a80a96911efb95584fe487a4d6b96e70044"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "slsa-verifier",
+    "cloneUrl": "https://github.com/RobertaWilde/slsa-verifier.git"
+  },
+  "at": "2026-12-11T22:08:46.629Z"
+}

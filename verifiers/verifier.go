@@ -10,6 +10,7 @@ import (
 	_ "github.com/slsa-framework/slsa-verifier/v2/verifiers/internal/gcb"
 	"github.com/slsa-framework/slsa-verifier/v2/verifiers/internal/gha"
 	"github.com/slsa-framework/slsa-verifier/v2/verifiers/internal/vsa"
+	"github.com/slsa-framework/slsa-verifier/v2/verifiers/proofchain"
 	"github.com/slsa-framework/slsa-verifier/v2/verifiers/utils"
 )
 
@@ -99,4 +100,26 @@ func VerifyVSA(ctx context.Context,
 	verificationOpts *options.VerificationOpts,
 ) ([]byte, error) {
 	return vsa.VerifyVSA(ctx, attestation, vsaOpts, verificationOpts)
+}
+
+// VerifyProofChain links build, release, and deploy proofs and verifies their
+// fields, content digests, declared levels, and degradation policy.
+func VerifyProofChain(proofs []proofchain.Proof, policy proofchain.Policy) (*proofchain.Report, error) {
+	return proofchain.Verify(proofs, policy)
+}
+
+// VerifyProofChainRollback verifies that a rollback target has a complete,
+// content-linked proof chain.
+func VerifyProofChainRollback(proofs []proofchain.Proof, target proofchain.Target,
+	policy proofchain.Policy,
+) (*proofchain.Report, error) {
+	return proofchain.VerifyRollback(proofs, target, policy)
+}
+
+// VerifyReleaseSequence verifies that consecutive releases form an unbroken
+// predecessor chain.
+func VerifyReleaseSequence(chains []proofchain.ReleaseChain,
+	policy proofchain.Policy,
+) (*proofchain.SequenceReport, error) {
+	return proofchain.VerifySequence(chains, policy)
 }

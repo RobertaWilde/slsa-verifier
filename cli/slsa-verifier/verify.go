@@ -15,11 +15,13 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 
 	"github.com/slsa-framework/slsa-verifier/v2/cli/slsa-verifier/verify"
+	"github.com/slsa-framework/slsa-verifier/v2/verifiers/proofchain"
 	"github.com/spf13/cobra"
 )
 
@@ -238,6 +240,57 @@ func verifyVSACmd() *cobra.Command {
 			if err := v.Exec(cmd.Context()); err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", FAILURE, err)
 				os.Exit(1)
+			} else {
+				fmt.Fprintf(os.Stderr, "%s\n", SUCCESS)
+			}
+		},
+	}
+
+	o.AddFlags(cmd)
+	return cmd
+}
+
+func verifyProofChainCmd() *cobra.Command {
+	o := &verify.VerifyProofChainOptions{}
+
+	cmd := &cobra.Command{
+		Use:   "verify-proof-chain [flags]",
+		Args:  cobra.NoArgs,
+		Short: "Verifies a build-release-deploy proof chain",
+		Run: func(cmd *cobra.Command, args []string) {
+			v := verify.VerifyProofChainCommand{
+				BuildPath:        o.BuildPath,
+				ReleasePath:      o.ReleasePath,
+				DeployPath:       o.DeployPath,
+				ChainID:          o.ChainID,
+				ReleaseID:        o.ReleaseID,
+				ArtifactDigest:   o.ArtifactDigest,
+				SourceCommit:     o.SourceCommit,
+				Environment:      o.Environment,
+				ClaimedLevel:     o.ClaimedLevel,
+				AllowDegradation: o.AllowDegradation,
+				Rollback:         o.Rollback,
+				RollbackTip:      o.RollbackTip,
+			}
+
+			report, err := v.Exec()
+			if o.PrintJSON && report != nil {
+				encoded, marshalErr := json.MarshalIndent(report, "", "  ")
+				if marshalErr != nil {
+					fmt.Fprintf(os.Stderr, "%s: %v\n", FAILURE, marshalErr)
+					os.Exit(1)
+				}
+				fmt.Fprintf(os.Stdout, "%s\n", string(encoded))
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "%s: %v\n", FAILURE, err)
+				os.Exit(1)
+			}
+			if !o.PrintJSON {
+				fmt.Fprintf(os.Stderr, "%s\n", report.Explanation())
+			}
+			if report.Status == proofchain.StatusDegraded {
+				fmt.Fprintf(os.Stderr, "DEGRADED: proof chain requires release-owner review\n")
 			} else {
 				fmt.Fprintf(os.Stderr, "%s\n", SUCCESS)
 			}

@@ -205,6 +205,50 @@ func (o *VerifyVSAOptions) AddFlags(cmd *cobra.Command) {
 	// public-key-id" and "public-key-signing-hash-algo" are optional since they have useful defaults
 }
 
+// VerifyProofChainOptions is the top-level options for `verify-proof-chain`.
+type VerifyProofChainOptions struct {
+	BuildPath   string
+	ReleasePath string
+	DeployPath  string
+
+	ChainID        string
+	ReleaseID      string
+	ArtifactDigest string
+	SourceCommit   string
+	Environment    string
+	ClaimedLevel   string
+
+	AllowDegradation bool
+	Rollback         bool
+	RollbackTip      string
+	PrintJSON        bool
+}
+
+var _ Interface = (*VerifyProofChainOptions)(nil)
+
+// AddFlags implements Interface.
+func (o *VerifyProofChainOptions) AddFlags(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&o.BuildPath, "build-path", "", "path to the build proof statement or DSSE envelope")
+	cmd.Flags().StringVar(&o.ReleasePath, "release-path", "", "path to the release proof statement or DSSE envelope")
+	cmd.Flags().StringVar(&o.DeployPath, "deploy-path", "", "path to the deploy proof statement or DSSE envelope")
+
+	cmd.Flags().StringVar(&o.ChainID, "chain-id", "", "expected proof-chain ID")
+	cmd.Flags().StringVar(&o.ReleaseID, "release-id", "", "expected release ID")
+	cmd.Flags().StringVar(&o.ArtifactDigest, "artifact-digest", "", "expected artifact digest")
+	cmd.Flags().StringVar(&o.SourceCommit, "source-commit", "", "expected source commit")
+	cmd.Flags().StringVar(&o.Environment, "environment", "", "expected deployment environment")
+	cmd.Flags().StringVar(&o.ClaimedLevel, "claimed-level", "", "level that the complete chain must substantiate")
+
+	cmd.Flags().BoolVar(&o.AllowDegradation, "allow-degradation", false,
+		"degrade instead of block when a stage proof is missing")
+	cmd.Flags().BoolVar(&o.Rollback, "rollback", false,
+		"verify the chain as a rollback authorization")
+	cmd.Flags().StringVar(&o.RollbackTip, "rollback-tip", "",
+		"expected deploy proof digest for a rollback")
+	cmd.Flags().BoolVar(&o.PrintJSON, "print-json", false,
+		"print the machine-readable report to stdout")
+}
+
 type workflowInputs struct {
 	kv map[string]string
 }
